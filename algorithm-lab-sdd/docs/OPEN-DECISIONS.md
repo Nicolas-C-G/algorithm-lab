@@ -1,0 +1,5 @@
+# Decisions for owner review
+
+The owner approved [CPU and RAM attribution](specs/002-runs-and-metrics.md#cpu-and-ram-attribution), [disk activity](specs/002-runs-and-metrics.md#disk-activity) and [report IDs and status](specs/003-storage-and-lifecycle.md#report-ids-and-status). Restarting either MCP or Docker Sandbox [clears the lab](specs/003-storage-and-lifecycle.md#session-reset). Deletion of [active records](specs/003-storage-and-lifecycle.md#active-records) returns `busy`. The owner approved [single-file submissions](specs/002-runs-and-metrics.md#program-packaging). The owner approved [startup settings](SECURITY.md#session-settings) and `get_lab_settings`. The owner approved the three listing tools and one execution per accepted `run_tests` call.
+
+All interface names in the tool catalog and snake_case arguments were approved. A full queue returns busy. Deleting an algorithm deletes its tests while retaining its reports. The operator approved one trusted user, a dedicated algorithm-lab sandbox, OpenJDK 21, stable Rust, GCC, Python 3, host loopback port 8080 and a dedicated tunnel profile with host credentials. Live tunnel setup is deferred by request.
