@@ -5,6 +5,7 @@ This covers the full cycle: install the OpenAI tunnel client, configure it for A
 Check whether it’s already installed:
 
 command -v tunnel-client
+
 tunnel-client --version
 
 On the PC where tunnel-client profiles list already showed rust-sandbox, you can skip this installation. On a fresh Ubuntu machine, run uname -m. The example below is for x86_64 and uses the v0.0.23 Linux amd64· 
