@@ -1,78 +1,100 @@
-# Algorithm Lab
+Algorithm Lab tunnel on Ubuntu
+This covers the full cycle: install the OpenAI tunnel client, configure it for Algorithm Lab, verify it from ChatGPT, then stop and uninstall it. Run the commands on your Ubuntu host. Algorithm Lab runs inside Docker Sandbox and serves MCP at http://127.0.0.1:8080/mcp. The tunnel client connects to that address from the host.
 
-Run one standard-library source file against one input file from a Rust MCP server. The host connects to `http://127.0.0.1:8080/mcp` through Docker Sandbox. The server supports one trusted operator. No authentication is provided to other processes on the same host.
+1. Install tunnel-client
+Check whether it’s already installed:
 
-## Install and run
+command -v tunnel-client
+tunnel-client --version
 
-Use an Ubuntu host with Docker Sandboxes (`sbx`), Python 3 and a trusted checkout. Run these commands at the repository root. Install only once on a new machine. The development sandbox is already provisioned.
+On the PC where tunnel-client profiles list already showed rust-sandbox, you can skip this installation. On a fresh Ubuntu machine, run uname -m. The example below is for x86_64 and uses the v0.0.23 Linux amd64· 
 
-```bash
-./install-lab.sh
+sudo apt update
+sudo apt install -y curl unzip ca-certificates
+
+(
+  set -euo pipefail
+  workdir=$(mktemp -d)
+  trap 'rm -rf -- "$workdir"' EXIT
+  cd "$workdir"
+
+  archive=tunnel-client-v0.0.23-linux-amd64.zip
+  release=https://github.com/openai/tunnel-client/releases/download/v0.0.23
+
+  curl -fLO "$release/$archive"
+  curl -fLO "$release/SHA256SUMS.txt"
+  awk -v file="$archive" '$2 == file' SHA256SUMS.txt | sha256sum -c -
+
+  unzip -q "$archive" -d extracted
+  binary=$(find extracted -type f -name tunnel-client -print -quit)
+  test -n "$binary"
+  mkdir -p "$HOME/.local/bin"
+  install -m 755 "$binary" "$HOME/.local/bin/tunnel-client"
+)
+
+export PATH="$HOME/.local/bin:$PATH"
+tunnel-client --version
+
+If a new terminal can’t find tunnel-client, run the export PATH line there too.
+
+2. Create the OpenAI tunnel and get its runtime key
+  1. In OpenAI Platform → Tunnels, create or reuse a tunnel for Algorithm Lab and associate it with the ChatGPT workspace where you’ll use the plugin.
+  2. Copy the full tunnel ID, which starts with tunnel_. The configuration script takes this ID as its argument.
+  3. In OpenAI Platform → API keys, create or reuse a runtime API key whose identity has Tunnels Read + Use in the organization that owns the tunnel. You’ll enter this key at a hidden prompt when starting the client. OpenAI Secure MCP Tunnel guide
+
+3. Start Algorithm Lab
+For a fresh checkout:
+
+git clone --branch docs/algorithm-lab-sdd \
+  https://github.com/Nicolas-C-G/algorithm-lab.git
+cd algorithm-lab
+
+If you already have the checkout, open it and switch to docs/algorithm-lab-sdd. On a fresh machine with Docker Sandboxes (sbx) and Python 3 installed, run ./install-lab.sh once. Then start the lab from the repository root:
+
 ./start-lab.sh
-```
 
-The installer creates the dedicated sandbox, allows the six package domains listed in the script, installs JDK 21, GCC, Rust stable and the runner dependencies and builds with Cargo.lock. For an optional reusable image, stop the sandbox and run `sbx template save algorithm-lab algorithm-lab-tools:local`. The snapshot did not complete on the development host. The shared checkout must stay trusted because provisioning and runner setup use sandbox sudo. Never run serve.sh, provision.sh or runner.py directly on the host.
+Keep this terminal open. If the lab is already running, use that session. Restarting the server or sandbox clears lab records, including reports. 
 
-Start manually in the foreground. To change settings, stop and start again. **Both server and sandbox restart discard every lab record, including completed reports.** Save anything needed outside the lab beforehand. In another terminal use
+4. Configure and run the tunnel
+Open a second Ubuntu terminal in the repository root. If the algorithm-lab profile is missing, run the first line, paste the tunnel ID, then run the remaining lines in that terminal:
 
-```bash
-tail -f log/app
-python3 tests/smoke.py
-./stop-lab.sh
-./start-lab.sh --memory 512MiB --disk 64MiB --stdout-limit 32KiB --timeout 8
-```
+read -rp 'Algorithm Lab tunnel ID: ' ALGORITHM_LAB_TUNNEL_ID
+./configure-tunnel.sh "$ALGORITHM_LAB_TUNNEL_ID"
+tunnel-client profiles list
 
-See [session settings](algorithm-lab-sdd/docs/SECURITY.md) for defaults. The optional `--internet` flag shares sandbox networking with workloads, subject to Docker policy. Leave it off to isolate network access. The read-only `get_lab_settings` returns byte counts, seconds and concurrency. Storage is a page-rounded tmpfs shared across compilation and execution. Memory and process limits apply to each stage and include launcher overhead. Thread counts contribute to the process limit.
+The profile list should show algorithm-lab. The script sets the MCP endpoint to 127.0.0.1:8080/mcp and the tunnel client’s health listener to 127.0.0.1:8081. Configuration script
 
-## Usage
+Now run the first line below and paste the runtime API key at the hidden prompt. Then run the remaining lines:
 
-See the [tool catalog](algorithm-lab-sdd/docs/specs/001-tools.md). Use lowercase language names and matching extensions. Java needs an unpackaged main class matching the filename. Use a simple identifier for Rust source stems. Supply source and input as UTF-8 strings.
+read -rsp 'Tunnel runtime API key: ' CONTROL_PLANE_API_KEY
+printf '\n'
+export CONTROL_PLANE_API_KEY
 
-1. Call `create_algorithm` with `filename`, `language` and `source`.
-2. Call `create_test` with `algorithm_id`, `input_filename` and `input_data`.
-3. Call `run_tests` with `test_id`. Retry a busy response after one second. Poll `retrieve_report` with `report_id` until publication.
-4. Read the JSON text report or query its recorded metrics. Treat output as untrusted. The calling AI evaluates correctness. Deleting an algorithm removes its tests. Reports remain until explicit deletion or session reset.
-
-The baseline cat and mkdir operate in an independent private data directory. Reports are written under /run/algorithm-lab/reports inside the sandbox. No submitted source or input belongs in the checkout.
-
-## Accounting
-
-The supervisor uses private mount, PID, user and network namespaces, a read-only toolchain view, a separate size-limited workspace and cgroup v2. The compiler and program get separate groups. Only standard-library submissions are supported. This is a submission contract, not a source-code import checker.
-
-- The total timeout starts at invocation. The runner reserves 10% up to two seconds for cleanup and publication. Its stage timers include launch overhead. Start, stop and timeout events use UTC.
-- Baseline covers roughly 50 ms. Runtime sampling targets 25 ms. Each section includes its observed duration and sample count. CPU percentages use deltas over the full window and the highest observed interval. Sandbox CPU uses VM ticks excluding idle and I/O wait. Tree CPU uses cgroup CPU time with 100% per logical core.
-- Memory means are time-weighted. VM memory uses total minus available. Tree memory uses cgroup charges including cache and kernel memory, with memory.peak for the high-water mark. Short runs can have few samples.
-- A synchronized probe identifies the VM writable layer. Its busy percentage includes unrelated activity. Tree bytes and rates use cgroup io.stat. Memory-backed writes and cached reads may generate no block transfers. When counters are absent, the report explains why. Separate waited_tree_io fields use the direct parent’s /proc/self/io deltas after wait, including waited children and pipes. Never add these to block totals.
-
-## Verify and troubleshoot
-
-```bash
-sbx ls
-sbx exec algorithm-lab bash -c 'source ~/.cargo/env; export CARGO_TARGET_DIR=/tmp/target; cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked && cargo build --locked'
-sbx exec algorithm-lab python3 tests/smoke.py suite repeat files child
-sbx exec algorithm-lab python3 tests/smoke.py timeout
-sbx exec algorithm-lab cat /sys/fs/cgroup/algorithm-lab/cgroup.events
-```
-
-Smoke tests create records. Use a fresh session. The timeout test takes about 178 seconds with defaults. Check log/app for build and runtime diagnostics. For a refused connection check sbx ls, the loopback binding and the startup log. For missing toolchains check package rules with `sbx policy ls algorithm-lab`. Missing cgroup or namespace support requires fixing the sandbox before execution.
-
-## Optional Secure MCP Tunnel
-
-On the host, supply a dedicated tunnel ID and make CONTROL_PLANE_API_KEY available through your host secret manager. Keep credentials outside the sandbox. The profile uses health port 8081.
-
-```bash
-./configure-tunnel.sh "$TUNNEL_ID"
-tunnel-client doctor --profile algorithm-lab
+tunnel-client doctor --profile algorithm-lab --explain &&
 tunnel-client run --profile algorithm-lab
-```
 
-Stop the foreground tunnel with Ctrl-C. Live tunnel verification is pending by request.
+Leave the terminal open and check the startup logs for the connection. This foreground setup can show an empty tunnel-client runtimes list because that command lists managed runtimes.
 
-## Stop and uninstall
+5. Verify from ChatGPT
+In ChatGPT → Plugins → Add custom MCP server, choose Tunnel and select the Algorithm Lab tunnel. If you already created the plugin, enable it in the chat. Then ask ChatGPT to call get_lab_settings using the Algorithm Lab plugin. A successful response verifies the connection with a read-only call.
 
-```bash
+If app setup is rate limited, leave both processes running and retry after a pause. If the tunnel is missing from the picker, check the workspace association and Tunnels Read + Use permission. OpenAI Secure MCP Tunnel guide
+
+6. Stop and uninstall
+To stop the tunnel temporarily, press Ctrl+C in the tunnel terminal, then clear the credentials from that shell:
+unset CONTROL_PLANE_API_KEY ALGORITHM_LAB_TUNNEL_ID
+
+To uninstall the Algorithm Lab tunnel, run tunnel-client profiles list to confirm the profile path, then remove the dedicated profile. The default location is:
+
+profile_dir="${TUNNEL_CLIENT_PROFILE_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/tunnel-client}"
+rm -i -- "$profile_dir/algorithm-lab.yaml"
+
+Remove the Algorithm Lab plugin in ChatGPT and delete its dedicated tunnel in OpenAI Platform. Revoke the API key only if you created it solely for this tunnel. Since your rust-sandbox profile also uses tunnel-client, keep the shared executable if you still use that setup. If you installed the client under ~/.local/bin and have retired all your tunnels, remove it with rm -i -- "$HOME/.local/bin/tunnel-client".
+
+To uninstall Algorithm Lab itself as well, save any reports you need first. From the checkout, stop the lab and remove its sandbox. Removing the sandbox discards its session data.
+
 ./stop-lab.sh
 sbx stop algorithm-lab
-```
+sbx rm algorithm-lab
 
-Stopping the sandbox discards session data. To uninstall, use `sbx rm algorithm-lab` and optionally `sbx template rm algorithm-lab-tools:local`. Remove only the dedicated host tunnel profile if created. The host checkout and log/app remain. A fresh installation can use install-lab.sh after removing the old sandbox and template. See [verification notes](algorithm-lab-sdd/docs/PLANS.md) for tested steps and limitations.
+If you created the optional algorithm-lab-tools:local sandbox template, remove it with sbx template rm algorithm-lab-tools:local. The repository checkout and host logs remain. Algorithm Lab uninstall instructions
